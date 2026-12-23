@@ -25,18 +25,20 @@ def backtest_pair(logpx, a, b, beta, alpha, mu, sd, start, entry=2.0, exit=0.0):
 def stats(pnl):
     eq = pnl.cumsum()
     return {
-        "sharpe": round(pnl.mean() / pnl.std() * np.sqrt(252), 2),
+        "sharpe": round(pnl.mean() / pnl.std() * np.sqrt(252), 2) if pnl.std() > 0 else 0.0,
         "total_return": round(eq.iloc[-1], 3),
         "max_drawdown": round((eq - eq.cummax()).min(), 3),
     }
 
 
-def backtest_kalman(logpx, a, b, start, entry=1.0, exit=0.0, **kf):
+def backtest_kalman(logpx, a, b, start, entry=1.0, exit=0.0, cost_bps=0.0, **kf):
     from src.pairs import kalman_hedge
-    k = kalman_hedge(logpx[a], logpx[b], **kf)   # run on full history so it warms up
+    k = kalman_hedge(logpx[a], logpx[b], **kf)
     z = k["e"] / k["sqrtQ"]
     pos = zscore_positions(z, entry, exit)
-    beta = k["beta"].shift(1)                    # hedge with yesterday's beta
+    beta = k["beta"].shift(1)
     ret = logpx[a].diff() - beta * logpx[b].diff()
-    pnl = (pos.shift(1) * ret / (1 + beta.abs())).fillna(0)
+    held = pos.shift(1)
+    cost = held.diff().abs() * cost_bps / 1e4          # pay cost each time the position changes
+    pnl = (held * ret / (1 + beta.abs()) - cost).fillna(0)
     return pd.DataFrame({"z": z, "pos": pos, "beta": k["beta"], "pnl": pnl}).loc[start:]
